@@ -60,11 +60,11 @@ pub fn detectShell(shell_path: []const u8) Shell {
     return .posix_sh;
 }
 
-/// Set up shell integration for the current fork child.
+/// Set up integration for the executable the current fork child will launch.
 /// Returns an ArgvOverride with extra args to insert after argv[0] (e.g. --rcfile for bash).
 /// All string pointers are backed by static buffers valid until execvp.
 /// On Windows, this is a no-op — shell integration will be handled via ConPTY env vars.
-pub fn setup() ArgvOverride {
+pub fn setup(shell: []const u8) ArgvOverride {
     if (comptime is_windows) return .{};
 
     var exe_buf: [1024]u8 = undefined;
@@ -75,7 +75,6 @@ pub fn setup() ArgvOverride {
     const dir_z = std.fmt.bufPrintZ(&dir_buf, "{s}", .{exe_dir}) catch return .{};
     _ = posix_ffi.setenv("__ATTYX_BIN_DIR", dir_z, 1);
 
-    const shell = std.mem.sliceTo(posix_ffi.getenv("SHELL") orelse "/bin/sh", 0);
     const shell_type = detectShell(shell);
 
     const home = std.mem.sliceTo(posix_ffi.getenv("HOME") orelse return .{}, 0);

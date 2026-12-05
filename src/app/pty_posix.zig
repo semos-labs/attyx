@@ -156,11 +156,15 @@ pub const Pty = struct {
                 _ = setenv("__ATTYX_STARTUP_CMD", cmd, 1);
             }
 
+            const argv = opts.argv orelse &[_][:0]const u8{
+                std.posix.getenv("SHELL") orelse "/bin/sh",
+            };
+
             var argv_override: ShellIntegration.ArgvOverride = .{};
             if (opts.skip_shell_integration) {
                 path_env.prependAttyxBinDirToEnv();
             } else {
-                argv_override = ShellIntegration.setup();
+                argv_override = ShellIntegration.setup(argv[0]);
             }
 
             // Prevent main shell children from thinking they're inside tmux.
@@ -192,10 +196,6 @@ pub const Pty = struct {
                     }
                 }
             }
-
-            const argv = opts.argv orelse &[_][:0]const u8{
-                std.posix.getenv("SHELL") orelse "/bin/sh",
-            };
 
             // Build argv with override entries inserted after argv[0]
             var argv_ptrs: [33]?[*:0]const u8 = .{null} ** 33;
@@ -320,7 +320,6 @@ pub const Pty = struct {
         // Killed by signal — treat as non-zero exit
         return 1;
     }
-
 };
 
 // ── Tests ──
@@ -412,4 +411,15 @@ test "childExited returns false for non-child process that is still alive" {
     // After kill, childExited should eventually return true
     posix.nanosleep(0, 50_000_000); // 50ms for signal delivery
     try std.testing.expect(pty.childExited());
+}
+
+test "explicit shell argv selects matching shell integration" {
+    const argv = [_][:0]const u8{ "/bin/sh", "-c", "printf integration-ok" };
+    var pty = try Pty.spawn(.{ .argv = &argv, .capture_stdout = true });
+    defer pty.deinit();
+    pty.waitForExit();
+    try std.testing.expectEqual(@as(?u8, 0), pty.exitCode());
+    var buf: [128]u8 = undefined;
+    const n = try posix.read(pty.stdout_read_fd, &buf);
+    try std.testing.expectEqualStrings("integration-ok", buf[0..n]);
 }

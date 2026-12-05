@@ -113,7 +113,8 @@ def main():
                     assert json.loads(http_result["content"][0]["text"])["session_id"] == session_id
                     first = int(re.search(r"pane:(\d+)", cli("list").stdout)[1])
                     assert first >= 0x80000000
-                    cli("send-keys", "printf '\\033[2J\\033[HCLI_%s\\n' NATIVE_OK{Enter}", "-p", str(first))
+                    # Preserve printf escapes through send-keys' own escape decoder.
+                    cli("send-keys", r"printf '\\033[2J\\033[HCLI_%s\\n' NATIVE_OK{Enter}", "-p", str(first))
                     wait_text(first, "CLI_NATIVE_OK")
                     assert "CLI_NATIVE_OK" in wire(0x48, struct.pack("<I", first))
                     split = int(cli("split", "v", "--cmd", "printf 'SPLIT_%s\\n' OK").stdout)
