@@ -107,6 +107,8 @@ pub fn build(b: *std.Build) void {
 
     const exe = b.addExecutable(.{
         .name = "attyx",
+        // Zig 0.15.2's x86 backend fails to encode the Rex authentication handler.
+        .use_llvm = if (target.result.os.tag == .linux and target.result.cpu.arch == .x86_64) true else null,
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = target,
@@ -393,6 +395,9 @@ pub fn build(b: *std.Build) void {
 
     // A run step that will run the test executable.
     const run_mod_tests = b.addRunArtifact(mod_tests);
+    const rex_tests = b.addTest(.{ .root_module = mod, .filters = &.{"rex"} });
+    const rex_test_step = b.step("test-rex", "Run native Rex protocol and snapshot tests");
+    rex_test_step.dependOn(&b.addRunArtifact(rex_tests).step);
 
     const test_step = b.step("test", "Run tests");
     test_step.dependOn(&run_mod_tests.step);
@@ -418,11 +423,8 @@ pub fn build(b: *std.Build) void {
     const cli_tests = b.addTest(.{ .root_module = cli_commands_mod });
     test_step.dependOn(&b.addRunArtifact(cli_tests).step);
 
-    // exe_tests links the platform layer (Metal on macOS, GLFW/GL/FreeType on
-    // Linux) which requires GUI libraries. On macOS those frameworks are always
-    // present; on Linux they may be missing (headless CI); Windows C platform
-    // files don't exist yet. Skip exe_tests on Linux and Windows.
-    if (target.result.os.tag == .macos) {
+    // These tests link platform libraries but run without a display.
+    if (target.result.os.tag == .macos or target.result.os.tag == .linux) {
         const exe_tests = b.addTest(.{
             .root_module = exe.root_module,
         });

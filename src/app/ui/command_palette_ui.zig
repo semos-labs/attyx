@@ -81,7 +81,7 @@ pub fn consumePaletteInput(ctx: *PtyThreadCtx) bool {
         const r = @atomicLoad(u32, &input.g_picker_char_read, .seq_cst);
         const w = @atomicLoad(u32, &input.g_picker_char_write, .seq_cst);
         if (r == w) break;
-        const cp = input.g_picker_char_ring[r % 32];
+        const cp = input.g_picker_char_ring[r % input.g_picker_char_ring.len];
         @atomicStore(u32, &input.g_picker_char_read, r +% 1, .seq_cst);
         consumed = true;
 

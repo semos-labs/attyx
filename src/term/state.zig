@@ -22,7 +22,7 @@ pub const ThemeColors = struct {
     fg: grid_mod.Color.Rgb = .{ .r = 220, .g = 220, .b = 220 },
     bg: grid_mod.Color.Rgb = .{ .r = 30, .g = 30, .b = 36 },
     cursor: ?grid_mod.Color.Rgb = null,
-    palette: [16]?grid_mod.Color.Rgb = .{null} ** 16,
+    palette: [256]?grid_mod.Color.Rgb = .{null} ** 256,
 };
 
 pub const Cursor = struct {
@@ -126,6 +126,7 @@ pub const TerminalState = struct {
 
     // -- Kitty graphics protocol ---------------------------------------------
     graphics_store: ?*graphics_store_mod.GraphicsStore = null,
+    inactive_graphics_store: ?*graphics_store_mod.GraphicsStore = null,
 
     // -- Terminal modes (global, not per-buffer) ----------------------------
     auto_wrap: bool = true,
@@ -143,6 +144,8 @@ pub const TerminalState = struct {
 
     /// Colors reported by OSC 10/11/12/4 queries (set from active theme).
     theme_colors: ThemeColors = .{},
+    default_theme_colors: ThemeColors = .{},
+    use_terminal_colors: bool = false,
 
     suppress_echo: bool = false,
 
@@ -175,6 +178,10 @@ pub const TerminalState = struct {
         if (self.shell_path) |sp| alloc.free(sp);
         if (self.xyron_ipc_socket) |xs| alloc.free(xs);
         if (self.graphics_store) |gs| {
+            gs.deinit();
+            alloc.destroy(gs);
+        }
+        if (self.inactive_graphics_store) |gs| {
             gs.deinit();
             alloc.destroy(gs);
         }

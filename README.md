@@ -78,6 +78,7 @@ Everything you'd usually bolt on with plugins and a config pile, in the box:
 |:--|:--|
 | **Splits & tabs** | Vertical/horizontal splits, tabs, and floating popups — no plugins |
 | **Sessions** | Daemon-backed; close the window, reopen tomorrow, every pane intact |
+| **Rex sessions** | [Connect to remote Rex terminals](docs/rex.md) from the session picker over SSH |
 | **Command palette** | Fuzzy-search every action with `Cmd+Shift+P` / `Ctrl+Shift+P` |
 | **22 themes** | Catppuccin, Dracula, Gruvbox, Nord, Tokyo Night… or drop in your own |
 | **VT-compatible engine** | Deterministic and predictable — true color, reflow, scroll regions |
@@ -106,7 +107,7 @@ On Linux, Attyx installs as a desktop application. It should appear in your app 
 Requires **Zig 0.15.2+**. On Linux, install build dependencies first:
 
 ```bash
-sudo apt install libglfw3-dev libfreetype-dev libfontconfig-dev libgl-dev
+sudo apt install libglfw3-dev libfreetype-dev libfontconfig-dev libgl-dev libxrandr-dev
 ```
 
 ```bash

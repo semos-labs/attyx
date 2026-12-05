@@ -1,0 +1,14 @@
+Port 22
+HostKey /etc/ssh/hostkeys/ssh_host_ed25519_key
+AuthorizedKeysFile .ssh/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PubkeyAuthentication yes
+PermitRootLogin no
+AllowUsers dev
+AllowTcpForwarding yes
+AllowStreamLocalForwarding yes
+X11Forwarding no
+UsePAM no
+PrintMotd no
+Subsystem sftp internal-sftp

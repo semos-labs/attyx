@@ -46,6 +46,20 @@ const TOOLS_RAW =
     \\{"name":"theme_set","description":"Switch the active color theme by name.","inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}},
     \\{"name":"config_reload","description":"Reload the Attyx config from disk.","inputSchema":{"type":"object","properties":{}}},
     \\{"name":"popup","description":"Open a floating popup pane running a command.","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"width":{"type":"integer","description":"Width percent 1-100."},"height":{"type":"integer","description":"Height percent 1-100."},"border":{"type":"string","enum":["single","double","rounded","heavy","none"]},"session":{"type":"integer"}},"required":["command"]}},
+    \\{"name":"rex_connect","description":"Connect this Attyx window to a Rex server; waits until connected.","inputSchema":{"type":"object","properties":{"endpoint":{"type":"string"}},"required":["endpoint"]}},
+    \\{"name":"rex_list","description":"List Rex sessions with stable IDs and the active marker.","inputSchema":{"type":"object","properties":{}}},
+    \\{"name":"rex_attach","description":"Attach a Rex session; waits for native snapshots. Existing pane tools then operate on it.","inputSchema":{"type":"object","properties":{"session_id":{"type":"string"}},"required":["session_id"]}},
+    \\{"name":"rex_detach","description":"Leave Rex for the default local session without stopping remote processes.","inputSchema":{"type":"object","properties":{}}},
+    \\{"name":"rex_create","description":"Create a Rex session with a shell and return its stable ID.","inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}},
+    \\{"name":"rex_rename","description":"Rename a Rex session.","inputSchema":{"type":"object","properties":{"session_id":{"type":"string"},"name":{"type":"string"}},"required":["session_id","name"]}},
+    \\{"name":"rex_delete","description":"Destroy a Rex session and end its programs.","inputSchema":{"type":"object","properties":{"session_id":{"type":"string"}},"required":["session_id"]}},
+    \\{"name":"rex_move","description":"Move the active Rex tab to another session on the same server, preserving its programs.","inputSchema":{"type":"object","properties":{"session_id":{"type":"string"}},"required":["session_id"]}},
+    \\{"name":"rex_resize","description":"Resize a Rex border. change is JSON with before and after pane IDs, direction (horizontal for left/right, vertical for top/bottom), and ratio between zero and one.","inputSchema":{"type":"object","properties":{"change":{"type":"string"}},"required":["change"]}},
+    \\{"name":"rex_auth","description":"Answer a pending SSH prompt. response is JSON containing id from rex_status and answer; null cancels. Prefer the native masked prompt for secrets.","inputSchema":{"type":"object","properties":{"response":{"type":"string"}},"required":["response"]}},
+    \\{"name":"rex_servers","description":"List saved Rex servers and their connection state.","inputSchema":{"type":"object","properties":{}}},
+    \\{"name":"rex_server_rename","description":"Set a saved Rex server display name without changing its endpoint or remote sessions.","inputSchema":{"type":"object","properties":{"endpoint":{"type":"string"},"name":{"type":"string"}},"required":["endpoint","name"]}},
+    \\{"name":"rex_forget","description":"Disconnect and forget a Rex endpoint without closing remote programs.","inputSchema":{"type":"object","properties":{"endpoint":{"type":"string"}},"required":["endpoint"]}},
+    \\{"name":"rex_status","description":"Inspect Rex connection, active session and pending/error state.","inputSchema":{"type":"object","properties":{}}},
     \\{"name":"session_list","description":"List all sessions.","inputSchema":{"type":"object","properties":{}}},
     \\{"name":"session_create","description":"Create a session. With background=true it is created without switching to it.","inputSchema":{"type":"object","properties":{"name":{"type":"string"},"cwd":{"type":"string","description":"Working directory."},"background":{"type":"boolean"}}}},
     \\{"name":"session_kill","description":"Kill a session by id.","inputSchema":{"type":"object","properties":{"session_id":{"type":"integer"}},"required":["session_id"]}},
@@ -106,7 +120,44 @@ pub fn fill(name: []const u8, args: ?std.json.ObjectMap) ?IpcRequest {
         .pane_id = u32Of(args, "pane"),
     };
 
-    if (eql(u8, name, "list")) {
+    if (eql(u8, name, "rex_servers")) {
+        r.command = .rex_servers;
+    } else if (eql(u8, name, "rex_server_rename")) {
+        r.command = .rex_server_rename;
+        r.text_arg = getStr(args, "endpoint") orelse return null;
+        r.cwd_arg = getStr(args, "name") orelse return null;
+    } else if (eql(u8, name, "rex_forget")) {
+        r.command = .rex_forget;
+        r.text_arg = getStr(args, "endpoint") orelse return null;
+    } else if (eql(u8, name, "rex_connect")) {
+        r.command = .rex_connect;
+        r.text_arg = getStr(args, "endpoint") orelse return null;
+    } else if (eql(u8, name, "rex_attach")) {
+        r.command = .rex_attach;
+        r.text_arg = getStr(args, "session_id") orelse return null;
+    } else if (eql(u8, name, "rex_list")) {
+        r.command = .rex_list;
+    } else if (eql(u8, name, "rex_detach")) {
+        r.command = .rex_detach;
+    } else if (eql(u8, name, "rex_create")) {
+        r.command = .rex_create;
+        r.text_arg = getStr(args, "name") orelse return null;
+    } else if (eql(u8, name, "rex_rename")) {
+        r.command = .rex_rename;
+        r.text_arg = getStr(args, "session_id") orelse return null;
+        r.cwd_arg = getStr(args, "name") orelse return null;
+    } else if (eql(u8, name, "rex_delete") or eql(u8, name, "rex_move")) {
+        r.command = if (eql(u8, name, "rex_delete")) .rex_delete else .rex_move;
+        r.text_arg = getStr(args, "session_id") orelse return null;
+    } else if (eql(u8, name, "rex_resize")) {
+        r.command = .rex_resize;
+        r.text_arg = getStr(args, "change") orelse return null;
+    } else if (eql(u8, name, "rex_auth")) {
+        r.command = .rex_auth;
+        r.text_arg = getStr(args, "response") orelse return null;
+    } else if (eql(u8, name, "rex_status")) {
+        r.command = .rex_status;
+    } else if (eql(u8, name, "list")) {
         r.command = .list;
     } else if (eql(u8, name, "list_tabs")) {
         r.command = .list_tabs;
@@ -397,4 +448,68 @@ test "fill tab_close converts 1-based to 0-based index" {
 test "fill tab_close without tab keeps active sentinel" {
     const r = fill("tab_close", null).?;
     try std.testing.expectEqual(@as(u8, 0xFF), r.tab_idx);
+}
+
+test "rex MCP tools encode the same requests as CLI" {
+    const parse = @import("../config/cli_ipc.zig").parse;
+    const encode = @import("client_request.zig").buildRequest;
+    const cases = .{
+        .{ "connect", "rex_connect", "ssh://build/run/rex.sock", "endpoint" },
+        .{ "attach", "rex_attach", "session:abc", "session_id" },
+        .{ "list", "rex_list", "", "" },
+        .{ "detach", "rex_detach", "", "" },
+        .{ "status", "rex_status", "", "" },
+        .{ "servers", "rex_servers", "", "" },
+        .{ "forget", "rex_forget", "ssh://build/run/rex.sock", "endpoint" },
+        .{ "create", "rex_create", "build", "name" },
+        .{ "delete", "rex_delete", "session:abc", "session_id" },
+        .{ "move", "rex_move", "session:abc", "session_id" },
+        .{ "resize", "rex_resize", "{\"before\":1,\"after\":2,\"direction\":\"horizontal\",\"ratio\":0.6}", "change" },
+    };
+    inline for (cases) |c| {
+        const cli = parse(if (c[2].len > 0) &.{ "attyx", "rex", c[0], c[2] } else &.{ "attyx", "rex", c[0] }).?;
+        var args = std.json.ObjectMap.init(std.testing.allocator);
+        defer args.deinit();
+        if (c[3].len > 0) try args.put(c[3], .{ .string = c[2] });
+        const mcp = fill(c[1], args).?;
+        var cli_buf: [512]u8 = undefined;
+        var mcp_buf: [512]u8 = undefined;
+        try std.testing.expectEqualSlices(u8, try encode(&cli_buf, cli), try encode(&mcp_buf, mcp));
+    }
+    try std.testing.expect(fill("rex_connect", null) == null);
+    try std.testing.expect(fill("rex_attach", null) == null);
+}
+
+test "Rex rename and authentication MCP payloads match the shared IPC schema" {
+    var args = std.json.ObjectMap.init(std.testing.allocator);
+    defer args.deinit();
+    try args.put("session_id", .{ .string = "session:abc" });
+    try args.put("name", .{ .string = "work é" });
+    const renamed = fill("rex_rename", args).?;
+    const cli = @import("../config/cli_rex.zig").parse(&.{ "rename", "session:abc", "work é" }).?;
+    var left: [512]u8 = undefined;
+    var right: [512]u8 = undefined;
+    const encode = @import("client_request.zig").buildRequest;
+    try std.testing.expectEqualSlices(u8, try encode(&left, cli), try encode(&right, renamed));
+    const response = "{\"id\":42,\"answer\":null}";
+    try args.put("response", .{ .string = response });
+    const encoded = try encode(&left, fill("rex_auth", args).?);
+    try std.testing.expectEqual(@as(u8, 0x58), encoded[4]);
+    try std.testing.expectEqualStrings(response, encoded[5..]);
+}
+
+test "Rex server naming CLI and MCP share the IPC schema" {
+    var args = std.json.ObjectMap.init(std.testing.allocator);
+    defer args.deinit();
+    try args.put("endpoint", .{ .string = "ssh://build/run/rex.sock" });
+    try std.testing.expect(fill("rex_server_rename", args) == null);
+    try args.put("name", .{ .string = "Build \"A\"" });
+    const request = fill("rex_server_rename", args).?;
+    const cli = @import("../config/cli_rex.zig").parse(&.{ "server-rename", "ssh://build/run/rex.sock", "Build \"A\"" }).?;
+    var left: [1024]u8 = undefined;
+    var right: [1024]u8 = undefined;
+    const encode = @import("client_request.zig").buildRequest;
+    const encoded = try encode(&left, cli);
+    try std.testing.expectEqualSlices(u8, encoded, try encode(&right, request));
+    try std.testing.expectEqual(@as(u8, 0x60), encoded[4]);
 }

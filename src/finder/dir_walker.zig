@@ -236,7 +236,15 @@ test "walk /tmp with depth 1" {
 
 test "batch incremental walking" {
     const allocator = std.testing.allocator;
-    var walker = try DirWalker.init(allocator, "/tmp", 2, false);
+    var fixture = std.testing.tmpDir(.{});
+    defer fixture.cleanup();
+    for (0..20) |i| {
+        var name: [32]u8 = undefined;
+        try fixture.dir.makeDir(try std.fmt.bufPrint(&name, "directory-{d}", .{i}));
+    }
+    const path = try fixture.dir.realpathAlloc(allocator, ".");
+    defer allocator.free(path);
+    var walker = try DirWalker.init(allocator, path, 2, false);
     defer walker.deinit();
 
     // Walk in small batches

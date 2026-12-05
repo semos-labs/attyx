@@ -46,7 +46,10 @@ pub fn handle(cmd: *queue.IpcCommand, ctx: *PtyThreadCtx) void {
         }
     }
 
+    if (@import("handler_rex.zig").handleActive(cmd, ctx, msg_type)) return;
+
     switch (msg_type) {
+        .rex_connect, .rex_list, .rex_attach, .rex_detach, .rex_status, .rex_auth, .rex_create, .rex_rename, .rex_delete, .rex_move, .rex_resize, .rex_servers, .rex_forget, .rex_server_rename => @import("handler_rex.zig").handle(cmd, ctx, msg_type),
         // ── Tab commands → dispatch actions (silent success) ──
         .tab_create, .tab_create_wait => {
             if (cmd.payload_len > 0) {
@@ -355,7 +358,10 @@ fn handleXyronOverlay(cmd: *queue.IpcCommand, ctx: *PtyThreadCtx) void {
 
     const payload = cmd.payload[0..cmd.payload_len];
     // Xyron's TLV payload: selected:i64, scroll:i64, total:i64, visible_count:i64, then candidates
-    if (payload.len < 32) { sendOk(cmd, ""); return; }
+    if (payload.len < 32) {
+        sendOk(cmd, "");
+        return;
+    }
 
     var pos: usize = 0;
     const selected = readI64(payload, &pos);
@@ -368,7 +374,11 @@ fn handleXyronOverlay(cmd: *queue.IpcCommand, ctx: *PtyThreadCtx) void {
     for (0..count) |i| {
         const text = readStr(payload, &pos);
         const desc = readStr(payload, &pos);
-        const kind = if (pos < payload.len) blk: { const k = payload[pos]; pos += 1; break :blk k; } else 0;
+        const kind = if (pos < payload.len) blk: {
+            const k = payload[pos];
+            pos += 1;
+            break :blk k;
+        } else 0;
 
         var cand = &ctx.xyron_completion.candidates[i];
         const tl: u16 = @intCast(@min(text.len, 256));

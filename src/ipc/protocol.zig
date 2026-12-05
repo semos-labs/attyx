@@ -73,6 +73,21 @@ pub const MessageType = enum(u8) {
     session_switch = 0x3E,
     session_rename = 0x3F,
 
+    rex_connect = 0x53, // payload: UTF-8 unix:///socket or ssh://host/socket
+    rex_list = 0x54,
+    rex_attach = 0x55, // payload: stable Rex session ID
+    rex_detach = 0x56,
+    rex_status = 0x57,
+    rex_create = 0x59,
+    rex_rename = 0x5A,
+    rex_delete = 0x5B,
+    rex_move = 0x5C,
+    rex_resize = 0x5D,
+    rex_servers = 0x5E,
+    rex_forget = 0x5F,
+    rex_server_rename = 0x60, // payload: JSON {endpoint, name}
+    rex_auth = 0x58, // JSON {id, answer}; null answer cancels authentication
+
     // ── Pane-targeted variants (payload: [pane_id:u32 LE][data...]) ──
     send_keys_pane = 0x46,
     send_text_pane = 0x47, // Deprecated alias for send_keys_pane — kept for wire compat

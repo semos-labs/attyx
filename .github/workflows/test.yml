@@ -9,6 +9,7 @@ on:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         # windows-latest temporarily disabled
         os: [ubuntu-latest, macos-15]
@@ -19,7 +20,7 @@ jobs:
 
       - name: Install Linux GUI dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libglfw3-dev libfreetype-dev libfontconfig-dev libgl-dev
+        run: sudo apt-get update && sudo apt-get install -y libglfw3-dev libfreetype-dev libfontconfig-dev libgl-dev libxrandr-dev
 
       - name: Setup Zig
         uses: mlugg/setup-zig@v2
@@ -35,6 +36,31 @@ jobs:
 
       - name: Run tests
         run: zig build test --summary all
+
+      - name: Fetch pinned Rex test server
+        run: python3 scripts/fetch-rex-test.py "$RUNNER_TEMP/rex"
+
+      - name: Test native Rex integration
+        run: REX_BIN="$RUNNER_TEMP/rex/rex" sh scripts/test-rex.sh
+
+      - name: Test SSH authentication and recovery
+        if: runner.os == 'Linux'
+        run: |
+          python3 scripts/rex-ssh-fixture.py "$RUNNER_TEMP/rex-ssh"
+          python3 scripts/test-rex-auth.py zig-out/bin/attyx "$RUNNER_TEMP/rex-ssh"
+          python3 scripts/test-rex-recovery.py zig-out/bin/attyx "$RUNNER_TEMP/rex-ssh"
+
+      - name: Clean up SSH fixture
+        if: always() && runner.os == 'Linux'
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, subprocess
+          path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "rex-ssh" / "fixture.json"
+          if path.exists():
+              fixture = json.loads(path.read_text())
+              subprocess.run(["docker", "rm", "-f", fixture["container"]], check=False)
+              subprocess.run(["docker", "network", "rm", fixture["network"]], check=False)
+          PY
 
       - name: Build
         run: zig build

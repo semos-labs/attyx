@@ -152,9 +152,6 @@ pub fn main() !void {
         _ = win32.AttachConsole(win32.ATTACH_PARENT_PROCESS);
     }
 
-    // Migrate runtime files from config dir to state dir (one-time, idempotent).
-    session_connect.migrateToStateDir();
-
     var gpa = std.heap.GeneralPurposeAllocator(.{}){};
 
     defer _ = gpa.deinit();
@@ -163,6 +160,18 @@ pub fn main() !void {
     const args = try std.process.argsAlloc(allocator);
     defer std.process.argsFree(allocator, args);
 
+    if (!is_windows and args.len == 2) {
+        if (std.process.getEnvVarOwned(allocator, "ATTYX_REX_ASKPASS_SOCKET")) |socket| {
+            defer allocator.free(socket);
+            const kind = std.process.getEnvVarOwned(allocator, "SSH_ASKPASS_PROMPT") catch null;
+            defer if (kind) |value| allocator.free(value);
+            attyx.rex_host.authentication.helper(socket, args[1], if (kind) |v| std.mem.eql(u8, v, "confirm") else false) catch std.process.exit(1);
+            return;
+        } else |_| {}
+    }
+
+    // Askpass never initializes application state.
+    session_connect.migrateToStateDir();
     const result = cli.parse(args);
 
     switch (result.action) {

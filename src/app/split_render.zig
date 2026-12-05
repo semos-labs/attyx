@@ -119,7 +119,7 @@ fn fillRegion(
         const dst_offset = @as(usize, rect.row + @as(u16, @intCast(row))) * @as(usize, grid_cols) + rect.col;
         const row_cells = eng.state.ring.viewportRow(vp, row);
         for (0..copy_cols) |col| {
-            cells[dst_offset + col] = cellToRenderCell(row_cells[col], theme);
+            cells[dst_offset + col] = cellToRenderCell(attyx.terminal_color.cell(row_cells[col], &eng.state), theme);
         }
     }
 }

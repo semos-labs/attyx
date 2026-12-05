@@ -318,40 +318,36 @@ test "pane resize updates dimensions via stty" {
     const fp = try protocol.encodeFocusPanes(&buf, &.{pane_id});
     try client.send(.focus_panes, fp);
 
-    // Wait for shell startup, drain initial output
-    posix.nanosleep(0, 400_000_000);
-    _ = client.tryParse(.pane_output);
-    client.read_len = 0;
+    // Wait for real shell output before sending input; startup can exceed a
+    // fixed sleep on a loaded CI runner.
+    _ = try client.expect(.pane_output, 5000);
 
-    // Resize to 40x120
     const rp = try protocol.encodePaneResize(&buf, pane_id, 40, 120);
     try client.send(.pane_resize, rp);
-    posix.nanosleep(0, 50_000_000);
-
-    // Drain any SIGWINCH output
-    _ = client.tryParse(.pane_output);
-    client.read_len = 0;
-
-    // Ask the shell what size it sees
     const ip = try protocol.encodePaneInput(&buf, pane_id, "stty size\n");
     try client.send(.pane_input, ip);
 
-    // Look for "40 120" in PTY output
+    // Accumulate decoded output: PTY chunks may split the size across frames.
+    var output: [4096]u8 = undefined;
+    var output_len: usize = 0;
     var found = false;
-    var attempts: u32 = 0;
-    while (attempts < 40) : (attempts += 1) {
-        var fds = [1]posix.pollfd{.{ .fd = client.fd, .events = 0x0001, .revents = 0 }};
-        _ = posix.poll(&fds, 100) catch break;
-        if (fds[0].revents & 0x0001 != 0) {
-            const space = client.read_buf[client.read_len..];
-            const n = posix.read(client.fd, space) catch break;
-            if (n > 0) client.read_len += n;
-        }
-        if (std.mem.indexOf(u8, client.read_buf[0..client.read_len], "40 120")) |_| {
+    const deadline = std.time.milliTimestamp() + 5000;
+    while (std.time.milliTimestamp() < deadline) {
+        const payload = client.expect(.pane_output, 1000) catch |err| switch (err) {
+            error.Timeout => continue,
+            else => return err,
+        };
+        if (payload.len < 4 or std.mem.readInt(u32, payload[0..4], .little) != pane_id) continue;
+        const bytes = payload[4..];
+        try testing.expect(bytes.len <= output.len - output_len);
+        @memcpy(output[output_len..][0..bytes.len], bytes);
+        output_len += bytes.len;
+        if (std.mem.indexOf(u8, output[0..output_len], "40 120") != null) {
             found = true;
             break;
         }
     }
+    if (!found) std.debug.print("stty size response: {s}\n", .{output[0..output_len]});
     try testing.expect(found);
 }
 

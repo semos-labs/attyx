@@ -38,9 +38,9 @@ pub const RingBuffer = struct {
         std.debug.assert(screen_rows > 0 and cols > 0);
         const capacity = screen_rows + max_scrollback;
         const cells = try allocator.alloc(Cell, capacity * cols);
+        errdefer allocator.free(cells);
         @memset(cells, Cell{});
         const wrapped = try allocator.alloc(bool, capacity);
-        errdefer allocator.free(cells);
         @memset(wrapped, false);
         return .{
             .cells = cells,

@@ -3,6 +3,9 @@
 
 #include <stdint.h>
 
+#define ATTYX_REX_ICON 0xF0000
+void attyx_rasterize_rex_icon(uint8_t* pixels, int width, int height);
+
 #define ATTYX_MAX_ROWS 256
 #define ATTYX_MAX_COLS 512
 
@@ -58,6 +61,7 @@ int attyx_should_quit(void);
 // Send keyboard input to the PTY (called from main/Cocoa thread).
 // Implemented in Zig (terminal.zig).
 void attyx_send_input(const uint8_t* bytes, int len);
+void attyx_paste(const uint8_t* bytes, int len);
 
 // Clear screen and scrollback (Cmd+K / Ctrl+Shift+K).
 // Signals the PTY thread to clear the engine state directly and send
@@ -356,6 +360,7 @@ typedef struct {
     int      col;          // column
     uint32_t img_width;    // full image pixel width
     uint32_t img_height;   // full image pixel height
+    uint32_t cell_x_off, cell_y_off; // pixel offsets within the anchor cell
     uint32_t src_x, src_y; // source rect offset in pixels
     uint32_t src_w, src_h; // source rect size (0 = full image)
     uint32_t display_cols; // display width in cells (0 = auto)

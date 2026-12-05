@@ -91,6 +91,23 @@ int glyphCacheRasterize(GlyphCache* gc, uint32_t cp) {
     int gw = (int)gc->glyph_w;
     int gh = (int)gc->glyph_h;
 
+    // Built-in Rex icon bypasses font fallback and occupies its trailing spacer.
+    if ((cp & 0x1FFFFF) == ATTYX_REX_ICON) {
+        if (gc->next_slot % gc->atlas_cols == gc->atlas_cols - 1)
+            gc->next_slot++;
+        while (gc->next_slot + 1 >= gc->max_slots) glyphCacheGrow(gc);
+        int slot = gc->next_slot;
+        gc->next_slot += 2;
+        int ac = slot % gc->atlas_cols, ar = slot / gc->atlas_cols;
+        uint8_t* pixels = (uint8_t*)calloc(2 * gw * gh, 1);
+        attyx_rasterize_rex_icon(pixels, 2 * gw, gh);
+        [gc->texture replaceRegion:MTLRegionMake2D(ac * gw, ar * gh, 2 * gw, gh)
+                       mipmapLevel:0 withBytes:pixels bytesPerRow:2 * gw];
+        free(pixels);
+        glyphCacheInsert(gc, cp, slot | GLYPH_WIDE_BIT);
+        return slot | GLYPH_WIDE_BIT;
+    }
+
     // Extract style bits and base codepoint from the key.
     int styleBold   = (cp & GLYPH_BOLD_BIT)   ? 1 : 0;
     int styleItalic = (cp & GLYPH_ITALIC_BIT)  ? 1 : 0;

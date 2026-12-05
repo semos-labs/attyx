@@ -240,6 +240,7 @@ pub fn handle(cmd: *queue.IpcCommand, ctx: *WinCtx) void {
         .session_kill => handleSessionKill(cmd, ctx),
         .session_switch => handleSessionSwitch(cmd, ctx),
         .session_rename => handleSessionRename(cmd, ctx),
+        .rex_connect, .rex_list, .rex_attach, .rex_detach, .rex_status, .rex_auth, .rex_create, .rex_rename, .rex_delete, .rex_move, .rex_resize, .rex_servers, .rex_forget, .rex_server_rename => sendError(cmd, "Rex requires macOS or Linux"),
         .session_envelope => sendError(cmd, "unexpected session envelope"),
         .tab_rename_targeted => handleTabRenameTargeted(cmd, ctx),
         .pane_rotate_targeted => handlePaneRotateTargeted(cmd, ctx),

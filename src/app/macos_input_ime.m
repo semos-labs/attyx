@@ -200,15 +200,7 @@
         attyx_mark_all_dirty();
     }
 
-    void (*send_fn)(const uint8_t*, int) =
-        g_popup_active ? attyx_popup_send_input : attyx_send_input;
-    if (g_bracketed_paste) {
-        send_fn((const uint8_t*)"\x1b[200~", 6);
-        send_fn((const uint8_t*)utf8, len);
-        send_fn((const uint8_t*)"\x1b[201~", 6);
-    } else {
-        send_fn((const uint8_t*)utf8, len);
-    }
+    attyx_paste((const uint8_t*)utf8, len);
 }
 
 - (void)copy:(id)sender {

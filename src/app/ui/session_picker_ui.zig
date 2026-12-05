@@ -4,7 +4,6 @@ const std = @import("std");
 const posix = std.posix;
 const logging = @import("../../logging/log.zig");
 
-
 const terminal = @import("../terminal.zig");
 const PtyThreadCtx = terminal.PtyThreadCtx;
 const c = terminal.c;
@@ -36,7 +35,7 @@ pub fn openSessionPicker(ctx: *PtyThreadCtx) void {
 
     // Initialize state
     var state = SessionPickerState{};
-    const count = sc.pending_list_count;
+    var count = sc.pending_list_count;
 
     for (0..count) |i| {
         const le = &sc.pending_list[i];
@@ -50,6 +49,8 @@ pub fn openSessionPicker(ctx: *PtyThreadCtx) void {
         };
         @memcpy(state.entries[i].name[0..le.name_len], le.name[0..le.name_len]);
     }
+
+    @import("rex_ui.zig").appendEntries(ctx, &state, &count);
 
     // Compute visible rows from grid
     const panel_h = @as(u16, @intCast(@max(3, ctx.grid_rows))) / 2;
@@ -73,6 +74,14 @@ pub fn openSessionPicker(ctx: *PtyThreadCtx) void {
     logging.info("session-picker", "opened overlay picker", .{});
 }
 
+/// Resume Rex creation after connecting (including SSH authentication).
+pub fn openRexCreate(ctx: *PtyThreadCtx, server: ?u8) void {
+    openSessionPicker(ctx);
+    const state = &(g_picker_state orelse return);
+    if (server) |index| picker_state_mod.create.name(state, index) else picker_state_mod.create.choose(state);
+    renderAndPublish(ctx);
+}
+
 /// Open the session picker in "move tab to session" mode: it lists the other
 /// running sessions and, on Enter, moves the active tab to the chosen one.
 /// No filesystem finder and no create/kill/rename — just pick a destination.
@@ -86,7 +95,9 @@ pub fn openSessionPickerMove(ctx: *PtyThreadCtx) void {
 
     var state = SessionPickerState{};
     var count: u8 = 0;
+    const remote = if (ctx.rex) |rex| rex.active else false;
     for (sc.pending_list[0..sc.pending_list_count]) |le| {
+        if (remote) break;
         // Only alive sessions, never the one we're already in.
         if (!le.alive) continue;
         if (current_id != null and le.id == current_id.?) continue;
@@ -101,6 +112,18 @@ pub fn openSessionPickerMove(ctx: *PtyThreadCtx) void {
         @memcpy(state.entries[count].name[0..le.name_len], le.name[0..le.name_len]);
         count += 1;
         if (count >= picker_state_mod.max_entries) break;
+    }
+
+    if (remote) {
+        state.move_mode = true;
+        @import("rex_ui.zig").appendEntries(ctx, &state, &count);
+        var kept: u8 = 0;
+        for (state.entries[0..count]) |entry| {
+            if (entry.rex_active) continue;
+            state.entries[kept] = entry;
+            kept += 1;
+        }
+        count = kept;
     }
 
     const panel_h = @as(u16, @intCast(@max(3, ctx.grid_rows))) / 2;
@@ -127,6 +150,10 @@ pub fn setFinderConfig(root: []const u8, depth: u8, show_hidden: bool) void {
 
 /// Drain picker input rings and process actions. Returns true if any input consumed.
 pub fn consumePickerInput(ctx: *PtyThreadCtx) bool {
+    if (ctx.rex) |rex| if (rex.host.auth.peek() != null) {
+        @import("rex_auth.zig").tick(ctx);
+        return true;
+    };
     const state = &(g_picker_state orelse return false);
     var consumed = false;
 
@@ -135,7 +162,7 @@ pub fn consumePickerInput(ctx: *PtyThreadCtx) bool {
         const r = @atomicLoad(u32, &input.g_picker_char_read, .seq_cst);
         const w = @atomicLoad(u32, &input.g_picker_char_write, .seq_cst);
         if (r == w) break;
-        const cp = input.g_picker_char_ring[r % 32];
+        const cp = input.g_picker_char_ring[r % input.g_picker_char_ring.len];
         @atomicStore(u32, &input.g_picker_char_read, r +% 1, .seq_cst);
         consumed = true;
 
@@ -157,6 +184,10 @@ pub fn consumePickerInput(ctx: *PtyThreadCtx) bool {
     }
 
     if (consumed) {
+        if (state.mode != .browsing) {
+            renderAndPublish(ctx);
+            return true;
+        }
         // Update finder with current filter text
         if (g_finder_state) |*finder| {
             finder.updateQuery(state.filter_buf[0..state.filter_len]);
@@ -170,6 +201,7 @@ pub fn consumePickerInput(ctx: *PtyThreadCtx) bool {
 /// Tick the finder — called from the event loop to process directory walking.
 pub fn tickFinder(ctx: *PtyThreadCtx) void {
     const state = &(g_picker_state orelse return);
+    if (state.mode != .browsing) return;
     const finder = &(g_finder_state orelse return);
 
     if (finder.walking_done) return;
@@ -235,6 +267,46 @@ fn matchesExistingSession(state: *const SessionPickerState, basename: []const u8
 /// Returns true if the picker was closed (caller should stop processing).
 fn processAction(ctx: *PtyThreadCtx, state: *SessionPickerState, action: picker_state_mod.PickerAction) bool {
     switch (action) {
+        .connect_rex => |endpoint| {
+            @import("rex_create.zig").connect(ctx, endpoint) catch |err| {
+                @import("rex_ui.zig").message(ctx, @errorName(err));
+                return false;
+            };
+            return true;
+        },
+        .create_rex_on => |index| {
+            const server = ctx.rex_servers[index] orelse return false;
+            @import("rex_create.zig").connect(ctx, server.host.socket) catch |err| {
+                @import("rex_ui.zig").message(ctx, @errorName(err));
+                return false;
+            };
+            return true;
+        },
+        .rename_rex_server => |request| {
+            const server = ctx.rex_servers[request.server] orelse return false;
+            @import("rex_servers.zig").rename(ctx, server.host.socket, request.name) catch |err| {
+                @import("rex_ui.zig").message(ctx, @errorName(err));
+                return false;
+            };
+            state.renaming_server = null;
+            state.mode = .choosing_server;
+            refreshList(ctx, state);
+            return false;
+        },
+        .rex_action => {
+            @import("rex_ui.zig").sessionAction(ctx, action);
+            closeSessionPicker(ctx);
+            return true;
+        },
+        .switch_rex => |target| {
+            const id = target.id;
+            var copy: [64]u8 = undefined;
+            @memcpy(copy[0..id.len], id);
+            const len = id.len;
+            closeSessionPicker(ctx);
+            @import("rex_servers.zig").select(ctx, target.server, copy[0..len]);
+            return true;
+        },
         .none => return false,
         .close => {
             closeSessionPicker(ctx);
@@ -338,6 +410,37 @@ fn processAction(ctx: *PtyThreadCtx, state: *SessionPickerState, action: picker_
     }
 }
 
+/// Preserve the selected identity while updating the remote entries.
+pub fn refreshRexEntries(ctx: *PtyThreadCtx) void {
+    const state = &(g_picker_state orelse return);
+    if (state.move_mode or state.mode != .browsing) return;
+    const selected = if (state.selected < state.filtered_count) state.entries[state.filtered_indices[state.selected]] else null;
+    var count: u8 = 0;
+    for (state.entries[0..state.entry_count]) |entry| {
+        if (entry.rex) continue;
+        state.entries[count] = entry;
+        count += 1;
+    }
+    @import("rex_ui.zig").appendEntries(ctx, state, &count);
+    state.entry_count = count;
+    picker_state_mod.sortEntries(state.entries[0..count], state.current_session_id);
+    state.applyFilter();
+    state.selected = 0;
+    if (selected) |previous| for (state.filtered_indices[0..state.filtered_count], 0..) |index, i| {
+        const entry = state.entries[index];
+        const same = if (entry.rex and previous.rex)
+            entry.rex_server == previous.rex_server and std.mem.eql(u8, entry.rex_id[0..entry.rex_id_len], previous.rex_id[0..previous.rex_id_len])
+        else
+            !entry.rex and !previous.rex and entry.id == previous.id;
+        if (same) {
+            state.selected = @intCast(i);
+            break;
+        }
+    };
+    state.adjustScroll();
+    renderAndPublish(ctx);
+}
+
 /// Re-fetch session list and update the picker state.
 fn refreshList(ctx: *PtyThreadCtx, state: *SessionPickerState) void {
     const sc = ctx.session_client orelse return;
@@ -345,7 +448,7 @@ fn refreshList(ctx: *PtyThreadCtx, state: *SessionPickerState) void {
     var no_fds = [0]posix.pollfd{};
     _ = posix.poll(&no_fds, 50) catch {};
     sc.requestListSync(2000) catch return;
-    const count = sc.pending_list_count;
+    var count = sc.pending_list_count;
     for (0..count) |i| {
         const le = &sc.pending_list[i];
         state.entries[i] = .{
@@ -358,6 +461,7 @@ fn refreshList(ctx: *PtyThreadCtx, state: *SessionPickerState) void {
         };
         @memcpy(state.entries[i].name[0..le.name_len], le.name[0..le.name_len]);
     }
+    @import("rex_ui.zig").appendEntries(ctx, state, &count);
     state.entry_count = count;
     // Re-sort: current → alive → dead (recent).
     const overlay_picker = @import("attyx").overlay_session_picker;
@@ -429,7 +533,7 @@ pub fn relayout(ctx: *PtyThreadCtx) void {
 }
 
 /// Switch to the hidden "default" session, creating it if needed.
-fn switchToDefaultSession(ctx: *PtyThreadCtx) void {
+pub fn switchToDefaultSession(ctx: *PtyThreadCtx) void {
     const sc = ctx.session_client orelse return;
 
     // Look for an existing alive "default" session.
