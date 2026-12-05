@@ -347,6 +347,7 @@ test "pane resize updates dimensions via stty" {
             break;
         }
     }
+    if (!found) std.debug.print("stty size response: {s}\n", .{output[0..output_len]});
     try testing.expect(found);
 }
 

@@ -9,6 +9,7 @@ on:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         # windows-latest temporarily disabled
         os: [ubuntu-latest, macos-15]
