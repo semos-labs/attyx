@@ -50,6 +50,10 @@ pub fn saveSessionLayout(ctx: *PtyThreadCtx) void {
 /// active set) — which is correct, since those engines really are blank.
 pub fn sendActiveFocusPanes(ctx: *PtyThreadCtx) void {
     const sc = ctx.session_client orelse return;
+    if (sc.rex_host != null) {
+        @import("rex_ui.zig").focus(ctx);
+        return;
+    }
     var pane_ids: [split_layout_mod.max_panes * @import("../tab_manager.zig").max_tabs]u32 = undefined;
     var count: usize = 0;
 
@@ -118,6 +122,10 @@ pub fn sendActiveFocusPanes(ctx: *PtyThreadCtx) void {
 /// if the pane was already in the warm all-panes focus set.
 pub fn forceActiveTabGridSnapshot(ctx: *PtyThreadCtx) void {
     const sc = ctx.session_client orelse return;
+    if (sc.rex_host != null) {
+        @import("rex_ui.zig").focus(ctx);
+        return;
+    }
     if (!sc.hasGridSync() or ctx.tab_mgr.count == 0) {
         sendActiveFocusPanes(ctx);
         return;
@@ -206,6 +214,13 @@ pub fn doSessionSwitch(ctx: *PtyThreadCtx, session_id: u32) void {
     }
 
     saveSessionLayout(ctx);
+    const remote_host = sc.rex_host;
+    sc.rex_host = null;
+    var committed = false;
+    defer if (!committed and remote_host != null) {
+        sc.detach() catch {};
+        sc.rex_host = remote_host;
+    };
 
     // Attach first, but keep the old tab manager/rendered frame alive until the
     // replacement manager has been reconstructed and hydrated from daemon grid
@@ -266,6 +281,8 @@ pub fn doSessionSwitch(ctx: *PtyThreadCtx, session_id: u32) void {
 
     ctx.tab_mgr.reset();
     ctx.tab_mgr.* = next_mgr;
+    committed = true;
+    if (remote_host != null) @import("rex_ui.zig").leave(ctx);
     ctx.last_focus_count = 0;
 
     const ap = ctx.tab_mgr.activePane();
@@ -352,9 +369,14 @@ pub fn doSessionCreate(ctx: *PtyThreadCtx, cwd: []const u8) void {
         std.fmt.bufPrint(&xyron_buf, "{s} --ipc", .{xp}) catch @as([]const u8, xp)
     else
         "";
-    const new_id = sc.createSession(session_name, pty_rows, pty_cols, cwd, shell) catch |err| {
-        logging.err("session-picker", "create failed: {}", .{err});
-        return;
+    const new_id = blk: {
+        const remote_host = sc.rex_host;
+        sc.rex_host = null;
+        defer sc.rex_host = remote_host;
+        break :blk sc.createSession(session_name, pty_rows, pty_cols, cwd, shell) catch |err| {
+            logging.err("session-picker", "create failed: {}", .{err});
+            return;
+        };
     };
     // Log before switching: doSessionSwitch re-attaches and can invalidate the
     // buffer `cwd` aliases (e.g. a pane's daemon fg_cwd), so reading it after

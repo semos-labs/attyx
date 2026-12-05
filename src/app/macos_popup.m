@@ -164,8 +164,8 @@
                     dRows = dCols * (imgH / imgW) * (gw / gh);
                 }
 
-                float x0 = offX + p->col * gw;
-                float y0 = offY + p->row * gh;
+                float x0 = offX + p->col * gw + p->cell_x_off;
+                float y0 = offY + p->row * gh + p->cell_y_off;
                 float w = dCols * gw;
                 float h = dRows * gh;
 

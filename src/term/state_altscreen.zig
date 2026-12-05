@@ -33,6 +33,7 @@ fn swapBuffers(self: *TerminalState) void {
         self.inactive_grid.row_wrapped[r] = ring_wrapped;
     }
 
+    if (self.inactive_graphics_store != null) std.mem.swap(?*@import("graphics_store.zig").GraphicsStore, &self.graphics_store, &self.inactive_graphics_store);
     std.mem.swap(Cursor, &self.cursor, &self.inactive_cursor);
     std.mem.swap(Style, &self.pen, &self.inactive_pen);
     std.mem.swap(usize, &self.scroll_top, &self.inactive_scroll_top);

@@ -3,12 +3,20 @@
 /// No side effects, no daemon imports, no app-layer dependencies.
 /// Testable in headless mode.
 const std = @import("std");
+pub const create = @import("session_picker_create.zig");
 
-pub const max_entries = 32;
+pub const max_entries = 64;
 
-pub const PickerMode = enum { browsing, renaming, confirm_kill };
+pub const PickerMode = enum { browsing, renaming, confirm_kill, choosing_server, connecting };
 
 pub const SessionEntry = struct {
+    rex: bool = false,
+    rex_server: u8 = 0,
+    rex_host: [64]u8 = undefined,
+    rex_host_len: u8 = 0,
+    rex_id: [64]u8 = undefined,
+    rex_id_len: u8 = 0,
+    rex_active: bool = false,
     id: u32 = 0,
     name: [64]u8 = undefined,
     name_len: u8 = 0,
@@ -37,6 +45,11 @@ pub const FsEntry = struct {
 };
 
 pub const PickerAction = union(enum) {
+    rex_action: struct { server: u8 = 0, op: enum { create, rename, delete, move }, id: []const u8 = "", label: []const u8 = "" },
+    switch_rex: struct { id: []const u8, server: u8 },
+    connect_rex: []const u8,
+    create_rex_on: u8,
+    rename_rex_server: struct { server: u8, name: []const u8 },
     none,
     switch_session: u32,
     switch_to_default: void,
@@ -53,6 +66,13 @@ pub const PickerAction = union(enum) {
 };
 
 pub const SessionPickerState = struct {
+    servers: [8]create.Server = undefined,
+    server_count: u8 = 0,
+    create_server: u8 = 0,
+    renaming_server: ?u8 = null,
+    creating_rex: bool = false,
+    connection_buf: [256]u8 = undefined,
+    connection_len: u16 = 0,
     entries: [max_entries]SessionEntry = undefined,
     entry_count: u8 = 0,
     selected: u8 = 0,
@@ -106,6 +126,14 @@ pub const SessionPickerState = struct {
     /// Handle a character input. Returns action if one should be executed.
     pub fn handleChar(self: *SessionPickerState, codepoint: u32) PickerAction {
         switch (self.mode) {
+            .choosing_server => return .none,
+            .connecting => {
+                if (codepoint >= 0x20 and codepoint < 0x7f and self.connection_len < self.connection_buf.len) {
+                    self.connection_buf[self.connection_len] = @intCast(codepoint);
+                    self.connection_len += 1;
+                }
+                return .none;
+            },
             .renaming => {
                 if (codepoint >= 0x20 and codepoint < 0x7f) {
                     if (self.rename_len < 63) {
@@ -120,6 +148,7 @@ pub const SessionPickerState = struct {
                     if (self.selected < self.filtered_count) {
                         const e = &self.entries[self.filtered_indices[self.selected]];
                         self.mode = .browsing;
+                        if (e.rex) return .{ .rex_action = .{ .op = .delete, .server = e.rex_server, .id = e.rex_id[0..e.rex_id_len] } };
                         return .{ .kill_session = e.id };
                     }
                 }
@@ -146,6 +175,7 @@ pub const SessionPickerState = struct {
     /// 16=ctrl_a(jump to start), 17=ctrl_e(jump to end), 18=ctrl_k(kill to end)
     pub fn handleCmd(self: *SessionPickerState, cmd: i32) PickerAction {
         switch (self.mode) {
+            .choosing_server, .connecting => return create.handleCmd(self, cmd),
             .renaming => return self.handleRenameCmd(cmd),
             .confirm_kill => {
                 // Any key except 'y' (handled in handleChar) cancels
@@ -163,12 +193,32 @@ pub const SessionPickerState = struct {
                 if (self.rename_len > 0) self.rename_len -= 1;
             },
             7 => { // Esc — cancel rename
+                if (self.renaming_server != null) {
+                    self.renaming_server = null;
+                    self.mode = .choosing_server;
+                    return .none;
+                }
+                if (self.creating_rex) {
+                    create.choose(self);
+                    return .none;
+                }
                 self.mode = .browsing;
             },
             8 => { // Enter — commit rename
+                if (self.renaming_server) |server| {
+                    if (self.rename_len == 0) return .none;
+                    return .{ .rename_rex_server = .{ .server = server, .name = self.rename_buf[0..self.rename_len] } };
+                }
+                if (self.creating_rex) {
+                    if (self.rename_len == 0) return .none;
+                    self.creating_rex = false;
+                    self.mode = .browsing;
+                    return .{ .rex_action = .{ .op = .create, .server = self.create_server, .label = self.rename_buf[0..self.rename_len] } };
+                }
                 if (self.rename_len > 0 and self.selected < self.filtered_count) {
                     const e = &self.entries[self.filtered_indices[self.selected]];
                     self.mode = .browsing;
+                    if (e.rex) return .{ .rex_action = .{ .op = .rename, .server = e.rex_server, .id = e.rex_id[0..e.rex_id_len], .label = self.rename_buf[0..self.rename_len] } };
                     return .{ .rename_session = .{
                         .id = e.id,
                         .name = self.rename_buf[0..self.rename_len],
@@ -204,6 +254,7 @@ pub const SessionPickerState = struct {
                 if (self.move_mode) {
                     if (self.selected < self.filtered_count) {
                         const e = &self.entries[self.filtered_indices[self.selected]];
+                        if (e.rex) return .{ .rex_action = .{ .op = .move, .server = e.rex_server, .id = e.rex_id[0..e.rex_id_len] } };
                         return .{ .move_to_session = e.id };
                     }
                     return .none;
@@ -211,12 +262,16 @@ pub const SessionPickerState = struct {
                 const fs_end = self.filtered_count +| self.fs_count;
                 if (self.selected < self.filtered_count) {
                     const e = &self.entries[self.filtered_indices[self.selected]];
+                    if (e.rex) return .{ .switch_rex = .{ .id = e.rex_id[0..e.rex_id_len], .server = e.rex_server } };
                     return .{ .switch_session = e.id };
                 } else if (self.selected < fs_end) {
                     const fs_idx = self.selected - self.filtered_count;
                     return .{ .create_session_at = self.fs_results[fs_idx].getPath() };
                 } else if (self.createRowVisible() and self.selected == fs_end) {
                     return .{ .create_session_named = self.filter_buf[0..self.filter_len] };
+                } else if (self.selected == self.totalCount() - 1) {
+                    create.choose(self);
+                    return .none;
                 } else {
                     return .create_session;
                 }
@@ -282,12 +337,13 @@ pub const SessionPickerState = struct {
     }
 
     /// Total items = filtered sessions + fs results + optional "Create <name>"
-    /// row + 1 ("New session" entry). In move mode only existing sessions are
+    /// row + 2 (local and Rex creation). In move mode only existing sessions are
     /// selectable.
     pub fn totalCount(self: *const SessionPickerState) u8 {
+        if (self.mode == .choosing_server) return self.server_count + 1;
         if (self.move_mode) return self.filtered_count;
-        const create: u8 = if (self.createRowVisible()) 1 else 0;
-        return self.filtered_count +| self.fs_count +| create +| 1;
+        const create_row: u8 = if (self.createRowVisible()) 1 else 0;
+        return self.filtered_count +| self.fs_count +| create_row +| 2;
     }
 
     /// Whether to offer "Create <typed-name>" — a new session directory.
@@ -330,7 +386,7 @@ pub const SessionPickerState = struct {
         var n: u8 = 0;
         for (0..self.entry_count) |i| {
             // Hide the "default" session — only accessible via ^D.
-            if (isDefaultName(self.entries[i].getName())) continue;
+            if (!self.entries[i].rex and isDefaultName(self.entries[i].getName())) continue;
             if (self.filter_len == 0 or fuzzyMatch(self.entries[i].getName(), self.filter_buf[0..self.filter_len])) {
                 self.filtered_indices[n] = @intCast(i);
                 n += 1;
@@ -376,8 +432,9 @@ pub fn sortEntries(entries: []SessionEntry, current_id: ?u32) void {
 }
 
 pub fn entryPriority(e: SessionEntry, current_id: ?u32) u8 {
+    if (e.rex_active) return 0;
     if (current_id) |cid| {
-        if (e.id == cid) return 0;
+        if (!e.rex and e.id == cid) return 0;
     }
     return if (e.alive) 1 else 2;
 }
@@ -443,121 +500,6 @@ fn isDefaultName(name: []const u8) bool {
 // Tests
 // ---------------------------------------------------------------------------
 
-test "applyFilter: empty filter returns all" {
-    var state = SessionPickerState{};
-    state.entries[0] = .{ .id = 1, .name_len = 5, .alive = true };
-    @memcpy(state.entries[0].name[0..5], "alpha");
-    state.entries[1] = .{ .id = 2, .name_len = 4, .alive = true };
-    @memcpy(state.entries[1].name[0..4], "beta");
-    state.entry_count = 2;
-    state.applyFilter();
-    try std.testing.expectEqual(@as(u8, 2), state.filtered_count);
-}
-
-test "applyFilter: filter narrows results" {
-    var state = SessionPickerState{};
-    state.entries[0] = .{ .id = 1, .name_len = 5, .alive = true };
-    @memcpy(state.entries[0].name[0..5], "alpha");
-    state.entries[1] = .{ .id = 2, .name_len = 4, .alive = true };
-    @memcpy(state.entries[1].name[0..4], "beta");
-    state.entry_count = 2;
-    state.filter_buf[0] = 'a';
-    state.filter_buf[1] = 'l';
-    state.filter_len = 2;
-    state.applyFilter();
-    try std.testing.expectEqual(@as(u8, 1), state.filtered_count);
-    try std.testing.expectEqual(@as(u8, 0), state.filtered_indices[0]);
-}
-
-test "handleChar: filter input in browsing mode" {
-    var state = SessionPickerState{};
-    state.entries[0] = .{ .id = 1, .name_len = 5, .alive = true };
-    @memcpy(state.entries[0].name[0..5], "alpha");
-    state.entry_count = 1;
-    state.applyFilter();
-    const action = state.handleChar('x');
-    try std.testing.expectEqual(@as(u8, 1), state.filter_len);
-    switch (action) {
-        .none => {},
-        else => return error.TestUnexpectedResult,
-    }
-}
-
-test "handleCmd: navigation up/down wraps" {
-    var state = SessionPickerState{};
-    state.entries[0] = .{ .id = 1, .name_len = 3, .alive = true };
-    @memcpy(state.entries[0].name[0..3], "one");
-    state.entries[1] = .{ .id = 2, .name_len = 3, .alive = true };
-    @memcpy(state.entries[1].name[0..3], "two");
-    state.entry_count = 2;
-    state.applyFilter();
-    // total = 3 (2 sessions + 1 "New")
-    _ = state.handleCmd(10); // down
-    try std.testing.expectEqual(@as(u8, 1), state.selected);
-    _ = state.handleCmd(10); // down
-    try std.testing.expectEqual(@as(u8, 2), state.selected); // "New session"
-    _ = state.handleCmd(10); // down wraps
-    try std.testing.expectEqual(@as(u8, 0), state.selected);
-    _ = state.handleCmd(9); // up wraps
-    try std.testing.expectEqual(@as(u8, 2), state.selected);
-}
-
-test "handleCmd: enter on session returns switch_session" {
-    var state = SessionPickerState{};
-    state.entries[0] = .{ .id = 42, .name_len = 4, .alive = true };
-    @memcpy(state.entries[0].name[0..4], "test");
-    state.entry_count = 1;
-    state.applyFilter();
-    state.selected = 0;
-    const action = state.handleCmd(8); // Enter
-    switch (action) {
-        .switch_session => |id| try std.testing.expectEqual(@as(u32, 42), id),
-        else => return error.TestUnexpectedResult,
-    }
-}
-
-test "move mode: enter returns move_to_session and hides New entry" {
-    var state = SessionPickerState{};
-    state.move_mode = true;
-    state.entries[0] = .{ .id = 11, .name_len = 3, .alive = true };
-    @memcpy(state.entries[0].name[0..3], "one");
-    state.entries[1] = .{ .id = 22, .name_len = 3, .alive = true };
-    @memcpy(state.entries[1].name[0..3], "two");
-    state.entry_count = 2;
-    state.applyFilter();
-
-    // No "New session" row in move mode.
-    try std.testing.expectEqual(@as(u8, 2), state.totalCount());
-
-    state.selected = 1;
-    const action = state.handleCmd(8); // Enter
-    switch (action) {
-        .move_to_session => |id| try std.testing.expectEqual(@as(u32, 22), id),
-        else => return error.TestUnexpectedResult,
-    }
-
-    // Rename/kill/detach shortcuts are disabled while picking a move target.
-    try std.testing.expectEqual(PickerMode.browsing, state.mode);
-    _ = state.handleCmd(11); // Ctrl-R
-    try std.testing.expectEqual(PickerMode.browsing, state.mode);
-    _ = state.handleCmd(12); // Ctrl-X
-    try std.testing.expectEqual(PickerMode.browsing, state.mode);
-}
-
-test "handleCmd: enter on 'New session' returns create_session" {
-    var state = SessionPickerState{};
-    state.entries[0] = .{ .id = 1, .name_len = 3, .alive = true };
-    @memcpy(state.entries[0].name[0..3], "one");
-    state.entry_count = 1;
-    state.applyFilter();
-    state.selected = 1; // "New session" entry
-    const action = state.handleCmd(8); // Enter
-    switch (action) {
-        .create_session => {},
-        else => return error.TestUnexpectedResult,
-    }
-}
-
 test "isValidDirName: accepts and rejects" {
     try std.testing.expect(isValidDirName("my-project"));
     try std.testing.expect(isValidDirName("proj_2.0"));
@@ -572,135 +514,8 @@ test "isValidDirName: accepts and rejects" {
     try std.testing.expect(!isValidDirName("trailing "));
 }
 
-test "createRowVisible: shown for new valid name, hidden for exact match" {
-    var state = SessionPickerState{};
-    state.entries[0] = .{ .id = 1, .name_len = 3, .alive = true };
-    @memcpy(state.entries[0].name[0..3], "one");
-    state.entry_count = 1;
-
-    // No filter → no create row.
-    state.applyFilter();
-    try std.testing.expect(!state.createRowVisible());
-
-    // Typed a fresh, valid name → create row visible.
-    @memcpy(state.filter_buf[0..3], "two");
-    state.filter_len = 3;
-    state.applyFilter();
-    try std.testing.expect(state.createRowVisible());
-
-    // Typed an exact existing session name → suppressed.
-    @memcpy(state.filter_buf[0..3], "one");
-    state.filter_len = 3;
-    state.applyFilter();
-    try std.testing.expect(!state.createRowVisible());
-
-    // Invalid name → suppressed.
-    @memcpy(state.filter_buf[0..3], "a/b");
-    state.filter_len = 3;
-    state.applyFilter();
-    try std.testing.expect(!state.createRowVisible());
-}
-
-test "handleCmd: enter on 'Create' row returns create_session_named" {
-    var state = SessionPickerState{};
-    state.entries[0] = .{ .id = 1, .name_len = 3, .alive = true };
-    @memcpy(state.entries[0].name[0..3], "one");
-    state.entry_count = 1;
-    @memcpy(state.filter_buf[0..3], "two"); // doesn't match "one"
-    state.filter_len = 3;
-    state.applyFilter();
-
-    // Rows: [create "two"], [New session]. Create is first.
-    try std.testing.expectEqual(@as(u8, 0), state.filtered_count);
-    state.selected = 0;
-    switch (state.handleCmd(8)) {
-        .create_session_named => |name| try std.testing.expectEqualStrings("two", name),
-        else => return error.TestUnexpectedResult,
-    }
-
-    // Last row is still plain "New session".
-    state.selected = 1;
-    switch (state.handleCmd(8)) {
-        .create_session => {},
-        else => return error.TestUnexpectedResult,
-    }
-}
-
-test "handleCmd: rename flow" {
-    var state = SessionPickerState{};
-    state.entries[0] = .{ .id = 5, .name_len = 3, .alive = true };
-    @memcpy(state.entries[0].name[0..3], "old");
-    state.entry_count = 1;
-    state.applyFilter();
-    state.selected = 0;
-
-    // Ctrl-R enters rename mode
-    _ = state.handleCmd(11);
-    try std.testing.expectEqual(PickerMode.renaming, state.mode);
-    try std.testing.expectEqual(@as(u8, 3), state.rename_len);
-
-    // Type new name
-    _ = state.handleChar('X');
-    try std.testing.expectEqual(@as(u8, 4), state.rename_len);
-
-    // Backspace
-    _ = state.handleCmd(1);
-    try std.testing.expectEqual(@as(u8, 3), state.rename_len);
-
-    // Enter commits
-    const action = state.handleCmd(8);
-    switch (action) {
-        .rename_session => |rs| {
-            try std.testing.expectEqual(@as(u32, 5), rs.id);
-            try std.testing.expectEqualStrings("old", rs.name);
-        },
-        else => return error.TestUnexpectedResult,
-    }
-    try std.testing.expectEqual(PickerMode.browsing, state.mode);
-}
-
-test "handleCmd: kill confirmation flow" {
-    var state = SessionPickerState{};
-    state.entries[0] = .{ .id = 7, .name_len = 4, .alive = true };
-    @memcpy(state.entries[0].name[0..4], "kill");
-    state.entry_count = 1;
-    state.applyFilter();
-    state.selected = 0;
-
-    // Ctrl-X enters confirm mode
-    _ = state.handleCmd(12);
-    try std.testing.expectEqual(PickerMode.confirm_kill, state.mode);
-
-    // 'y' confirms
-    const action = state.handleChar('y');
-    switch (action) {
-        .kill_session => |id| try std.testing.expectEqual(@as(u32, 7), id),
-        else => return error.TestUnexpectedResult,
-    }
-}
-
-test "adjustScroll: viewport clamping" {
-    var state = SessionPickerState{};
-    state.visible_rows = 3;
-    state.entries[0] = .{ .id = 1, .name_len = 1, .alive = true };
-    state.entries[0].name[0] = 'a';
-    state.entries[1] = .{ .id = 2, .name_len = 1, .alive = true };
-    state.entries[1].name[0] = 'b';
-    state.entries[2] = .{ .id = 3, .name_len = 1, .alive = true };
-    state.entries[2].name[0] = 'c';
-    state.entries[3] = .{ .id = 4, .name_len = 1, .alive = true };
-    state.entries[3].name[0] = 'd';
-    state.entry_count = 4;
-    state.applyFilter();
-
-    // total = 5 (4 sessions + New), visible_rows = 3
-    state.selected = 4; // last item
-    state.adjustScroll();
-    try std.testing.expectEqual(@as(u8, 2), state.scroll_offset);
-
-    state.selected = 0;
-    state.adjustScroll();
-    try std.testing.expectEqual(@as(u8, 0), state.scroll_offset);
+test {
+    _ = @import("session_picker_test.zig");
 }
 
 test "deleteWordBackward: basic" {

@@ -115,16 +115,7 @@ void attyx_platform_paste(void) {
         return;
     }
     int len = (int)strlen(text);
-    void (*send_fn)(const uint8_t*, int) =
-        g_popup_active ? attyx_popup_send_input : attyx_send_input;
-    if (g_bracketed_paste) {
-        send_fn((const uint8_t*)"\x1b[200~", 6);
-        send_fn((const uint8_t*)text, len);
-        send_fn((const uint8_t*)"\x1b[201~", 6);
-    } else {
-        send_fn((const uint8_t*)text, len);
-    }
-    ATTYX_LOG_DEBUG("clipboard", "paste: sent %d bytes to PTY", len);
+    attyx_paste((const uint8_t*)text, len);
 }
 
 // Build key + codepoint for keybind matching from a GLFW key event.

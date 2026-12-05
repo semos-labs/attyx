@@ -3,6 +3,16 @@
 //! This is the library root. It re-exports the core types so consumers
 //! can write `const attyx = @import("attyx");` and reach everything.
 
+pub const rex_icon = @import("render/rex_icon.zig");
+comptime {
+    _ = &rex_icon.attyx_rasterize_rex_icon;
+}
+
+pub const terminal_color = @import("render/terminal_color.zig");
+pub const overlay_rex_auth = @import("overlay/rex_auth.zig");
+pub const rex_saved = @import("rex/saved.zig");
+pub const rex_host = @import("rex/host.zig");
+pub const rex_stream = @import("rex/stream.zig");
 pub const actions = @import("term/actions.zig");
 pub const grid = @import("term/grid.zig");
 pub const parser = @import("term/parser.zig");
@@ -96,6 +106,20 @@ pub const SearchMatch = search.SearchMatch;
 pub const DirtyRows = dirty.DirtyRows;
 
 test {
+    _ = @import("rex/reader.zig");
+    _ = @import("rex/snapshot_test.zig");
+    _ = @import("rex/snapshot_rows.zig");
+    _ = @import("rex/websocket.zig");
+    _ = @import("rex/websocket_test.zig");
+    _ = @import("rex/client.zig");
+    _ = @import("rex/live_test.zig");
+    _ = @import("rex/host_test.zig");
+    _ = @import("rex/identity.zig");
+    _ = @import("rex/operations.zig");
+    _ = @import("render/terminal_color.zig");
+    _ = @import("rex/layout.zig");
+    _ = @import("rex/stream.zig");
+    _ = @import("rex/tunnel.zig");
     _ = @import("term/actions.zig");
     _ = @import("term/grid.zig");
     _ = @import("term/parser.zig");
@@ -144,6 +168,10 @@ test {
     _ = @import("overlay/components.zig");
     _ = @import("overlay/panel.zig");
     _ = @import("overlay/session_picker.zig");
+    _ = overlay_rex_auth;
+    _ = rex_saved;
+    _ = @import("rex/upload.zig");
+    _ = @import("rex/jobs.zig");
     _ = @import("overlay/session_picker_panel.zig");
     _ = @import("overlay/command_palette.zig");
     _ = @import("overlay/command_palette_panel.zig");

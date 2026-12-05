@@ -38,6 +38,7 @@ pub fn processTabActions(ctx: *PtyThreadCtx) void {
 
     const Action = keybinds_mod.Action;
     const action: Action = @enumFromInt(@as(u8, @intCast(action_raw)));
+    if (@import("rex_ui.zig").handleAction(ctx, action)) return;
 
     switch (action) {
         .tab_new => {
@@ -198,6 +199,7 @@ pub fn processSplitActions(ctx: *PtyThreadCtx) void {
 
     const Action = keybinds_mod.Action;
     const action: Action = @enumFromInt(@as(u8, @intCast(action_raw)));
+    if (@import("rex_ui.zig").handleAction(ctx, action)) return;
     const layout = ctx.tab_mgr.activeLayout();
 
     // When zoomed, only allow zoom toggle and pane close
@@ -245,6 +247,7 @@ pub fn processSplitActions(ctx: *PtyThreadCtx) void {
                 const step = cellsToRatio(ctx.split_resize_step, pty_cols);
                 const delta: f32 = if (action == .pane_resize_left) -step else step;
                 if (layout.resizeNode(target, delta, pty_rows, pty_cols)) {
+                    @import("rex_ui.zig").resizeSplit(ctx, target);
                     split_actions_mod.notifyPaneSizes(ctx, layout);
                     switchActiveTab(ctx);
                 }
@@ -257,6 +260,7 @@ pub fn processSplitActions(ctx: *PtyThreadCtx) void {
                 const step = cellsToRatio(ctx.split_resize_step, pty_rows);
                 const delta: f32 = if (action == .pane_resize_up) -step else step;
                 if (layout.resizeNode(target, delta, pty_rows, pty_cols)) {
+                    @import("rex_ui.zig").resizeSplit(ctx, target);
                     split_actions_mod.notifyPaneSizes(ctx, layout);
                     switchActiveTab(ctx);
                 }
@@ -274,6 +278,7 @@ pub fn processSplitActions(ctx: *PtyThreadCtx) void {
                 const sign: f32 = if (target.is_first_child) 1.0 else -1.0;
                 const grow_sign: f32 = if (action == .pane_resize_grow) sign else -sign;
                 if (layout.resizeNode(target.branch, step * grow_sign, pty_rows, pty_cols)) {
+                    @import("rex_ui.zig").resizeSplit(ctx, target.branch);
                     split_actions_mod.notifyPaneSizes(ctx, layout);
                     switchActiveTab(ctx);
                 }
@@ -358,6 +363,7 @@ pub fn processSplitDrag(ctx: *PtyThreadCtx) void {
     }
 
     if (@atomicRmw(i32, &input.g_split_drag_end_pending, .Xchg, 0, .seq_cst) != 0) {
+        @import("rex_ui.zig").resizeSplit(ctx, input.g_split_drag_branch);
         // Notify daemon of final pane sizes after drag completes.
         split_actions_mod.notifyPaneSizes(ctx, layout);
         input.g_split_drag_branch = 0xFF;

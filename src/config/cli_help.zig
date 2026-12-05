@@ -122,6 +122,7 @@ const ipc_sessions =
     cmd("session switch <id>    ", "Switch to a session by ID") ++
     cmd("session rename [id] <name>   ", "Rename a session") ++
     cmd("session kill <id>      ", "Kill a session and all its panes") ++
+    cmd("rex <command>          ", "Connect, list, attach, detach or inspect Rex sessions") ++
     "\n";
 
 const agent_workflow =

@@ -95,6 +95,8 @@ pub const SessionClient = struct {
     pub const BufferedProcName = struct { pane_id: u32, name: [64]u8 = undefined, name_len: u8 = 0 };
     pub const BufferedFgCwd = struct { pane_id: u32, cwd: [512]u8 = undefined, cwd_len: u16 = 0 };
 
+    rex_host: ?*attyx.rex_host.Host = null,
+    rex_epoch: u64 = 0,
     socket_fd: SocketFd = invalid_fd,
     read_buf: [65536]u8 = undefined,
     read_len: usize = 0,
@@ -332,18 +334,21 @@ pub const SessionClient = struct {
     }
 
     pub fn sendFocusPanes(self: *SessionClient, pane_ids: []const u32) !void {
+        if (self.rex_host != null) return;
         var payload_buf: [129]u8 = undefined;
         const payload = try protocol.encodeFocusPanes(&payload_buf, pane_ids);
         try self.sendMessage(.focus_panes, payload);
     }
 
     pub fn sendThemeColors(self: *SessionClient, fg: [3]u8, bg: [3]u8, cursor_set: bool, cursor: [3]u8) !void {
+        if (self.rex_host != null) return;
         var payload_buf: [16]u8 = undefined;
         const payload = try protocol.encodeThemeColors(&payload_buf, fg, bg, cursor_set, cursor);
         try self.sendMessage(.set_theme_colors, payload);
     }
 
     pub fn sendPaneInput(self: *SessionClient, pane_id: u32, bytes: []const u8) !void {
+        if (self.rex_host) |host| return host.input(self.rex_epoch, pane_id, bytes);
         if (bytes.len <= 508) {
             var payload_buf: [512]u8 = undefined;
             const payload = try protocol.encodePaneInput(&payload_buf, pane_id, bytes);
@@ -362,12 +367,14 @@ pub const SessionClient = struct {
     }
 
     pub fn sendPaneResize(self: *SessionClient, pane_id: u32, rows: u16, cols: u16) !void {
+        if (self.rex_host) |host| return host.resize(self.rex_epoch, pane_id, rows, cols);
         var payload_buf: [8]u8 = undefined;
         const payload = try protocol.encodePaneResize(&payload_buf, pane_id, rows, cols);
         try self.sendMessage(.pane_resize, payload);
     }
 
     pub fn sendSaveLayout(self: *SessionClient, layout_data: []const u8) !void {
+        if (self.rex_host != null) return;
         try self.sendMessage(.save_layout, layout_data);
     }
 
@@ -661,6 +668,7 @@ pub const SessionClient = struct {
     }
 
     fn sendMessage(self: *SessionClient, msg_type: protocol.MessageType, payload: []const u8) !void {
+        if (self.rex_host != null and msg_type != .list) return error.UnsupportedRexOperation;
         if (is_windows) {
             // Deprecated platform — keep the original blocking write path.
             var msg_buf: [protocol.header_size + 512]u8 = undefined;

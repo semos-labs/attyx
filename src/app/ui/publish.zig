@@ -181,6 +181,8 @@ pub fn publishImagePlacements(ctx: *PtyThreadCtx) void {
             .col = col,
             .img_width = img.width,
             .img_height = img.height,
+            .cell_x_off = p.cell_x_off,
+            .cell_y_off = p.cell_y_off,
             .src_x = p.src_x,
             .src_y = p.src_y,
             .src_w = p.src_width,
@@ -556,7 +558,7 @@ pub fn publishThemeToEngines(ctx: *PtyThreadCtx) void {
             for (&layout.pool) |*node| {
                 if (node.tag == .leaf) {
                     if (node.pane) |pane| {
-                        pane.engine.state.theme_colors = tc;
+                        if (!pane.engine.state.use_terminal_colors) pane.engine.state.theme_colors = tc;
                     }
                 }
             }
@@ -690,7 +692,7 @@ pub fn fillCellsStrideAt(
         }
         const base = row * stride_usize + off;
         for (0..cols_to_copy) |col| {
-            cells[base + col] = cellToAttyxCell(row_cells[col], theme);
+            cells[base + col] = cellToAttyxCell(attyx.terminal_color.cell(row_cells[col], &eng.state), theme);
         }
     }
 }

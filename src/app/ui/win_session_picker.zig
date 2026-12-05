@@ -166,6 +166,7 @@ fn matchesExistingSession(state: *const SessionPickerState, basename: []const u8
 fn processAction(ctx: *WinCtx, action: picker_state_mod.PickerAction) bool {
     const smgr = ctx.session_mgr orelse return false;
     switch (action) {
+        .connect_rex, .create_rex_on, .rename_rex_server, .switch_rex, .rex_action => return false,
         .none => return false,
         .close => {
             close(ctx);

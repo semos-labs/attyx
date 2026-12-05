@@ -395,9 +395,10 @@ pub fn applyCliOverrides(args: []const [:0]const u8, config: *config_mod.AppConf
 /// Returns true if the arg is an IPC subcommand (control a running instance).
 fn isIpcSubcommand(arg: []const u8) bool {
     const ipc_subs = [_][]const u8{
-        "tab",       "split",     "focus",      "send-keys",
-        "send-text", "get-text",  "reload",     "theme",
-        "scroll-to", "list",      "session",    "popup",  "run",
+        "tab",       "split",    "focus",   "send-keys",
+        "send-text", "get-text", "reload",  "theme",
+        "scroll-to", "list",     "session", "popup",
+        "run",       "rex",
         "watch", // stream agent status: `watch agents`
         "send-image", // attach an image file to a pane
         "agent", // drive another agent: `agent send` / `agent await`

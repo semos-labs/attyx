@@ -81,6 +81,8 @@ fn drainSessionStartupBurst(ctx: *PtyThreadCtx, max_iters: usize) bool {
 }
 
 pub fn ptyReaderThread(ctx: *PtyThreadCtx) void {
+    defer @import("rex_ui.zig").deinit(ctx);
+    @import("rex_servers.zig").restore(ctx);
     const POLLIN: i16 = 0x0001;
     const POLLOUT: i16 = 0x0004;
     const POLLHUP: i16 = 0x0010;
@@ -356,6 +358,7 @@ pub fn ptyReaderThread(ctx: *PtyThreadCtx) void {
     var got_data = false;
     var throttled_frames: u8 = 0; // count frames skipped by rate limiter
     outer: while (c.attyx_should_quit() == 0) {
+        @import("rex_ui.zig").tick(ctx);
         // Safety: if tab_mgr has no tabs (e.g. failed session attach after
         // reset), quit gracefully rather than crashing on activePane().
         if (ctx.tab_mgr.count == 0) {
@@ -1014,6 +1017,8 @@ pub fn ptyReaderThread(ctx: *PtyThreadCtx) void {
         }
         if (ctx.session_client) |sc| {
             while (sc.readMessage()) |msg| {
+                // Local daemon pane IDs and Rex pane IDs are separate namespaces.
+                if (sc.rex_host != null) continue;
                 switch (msg) {
                     .pane_output => |out| {
                         if (findPaneByDaemonId(ctx, out.pane_id)) |result| {

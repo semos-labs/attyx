@@ -5,6 +5,7 @@ const ui = @import("ui.zig");
 const panel_mod = @import("panel.zig");
 const picker_state = @import("session_picker.zig");
 
+const rex_icon = @import("../render/rex_icon.zig");
 const ui_cell = @import("ui_cell.zig");
 const Element = ui.Element;
 const Style = ui.Style;
@@ -36,27 +37,31 @@ pub fn renderSessionPicker(
     icons: Icons,
     theme: OverlayTheme,
 ) !PanelResult {
+    if (state.mode == .choosing_server) return picker_state.create.render(allocator, state, grid_cols, grid_rows, theme);
+
     // Use arena for transient label allocations (freed after renderPanel)
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
     const tmp = arena.allocator();
 
     // Build menu items from state
-    const max_menu = picker_state.max_entries + picker_state.max_fs_results + 1;
+    const max_menu = picker_state.max_entries + picker_state.max_fs_results + 4;
     var menu_items: [max_menu]Element.MenuItem = undefined;
     var menu_count: u16 = 0;
 
-    const vis_start = state.scroll_offset;
-    const vis_end = @min(state.totalCount(), state.scroll_offset +| state.visible_rows);
+    const form = state.mode == .connecting or state.creating_rex or state.renaming_server != null;
+    const vis_start = if (form) 0 else state.scroll_offset;
+    const vis_end = if (form) 0 else @min(state.totalCount(), state.scroll_offset +| state.visible_rows);
 
     for (vis_start..vis_end) |i| {
         if (i < state.filtered_count) {
             const e = &state.entries[state.filtered_indices[i]];
-            const name = e.getName();
-            const is_current = state.current_session_id != null and e.id == state.current_session_id.?;
+            var name_buf: [132]u8 = undefined;
+            const name = if (e.rex_host_len != 0) std.fmt.bufPrint(&name_buf, "{s} @{s}", .{ e.getName(), e.rex_host[0..e.rex_host_len] }) catch e.getName() else e.getName();
+            const is_current = e.rex_active or (!e.rex and state.current_session_id != null and e.id == state.current_session_id.?);
 
             // Build label: "icon name (active)" or "icon name"
-            var label_buf: [128]u8 = undefined;
+            var label_buf: [192]u8 = undefined;
             var label_len: usize = 0;
 
             // Session icon: active > recent > session
@@ -87,7 +92,7 @@ pub fn renderSessionPicker(
                     .ready = e.ready,
                     .working = e.working,
                     .attention = e.attention,
-                    .icon = icons.agent,
+                    .icon = if (e.rex) try std.fmt.allocPrint(tmp, "{s}{s}{s}", .{ rex_icon.text, if (icons.agent.len > 0) " " else "", icons.agent }) else icons.agent,
                 },
             };
         } else if (i < state.filtered_count +| state.fs_count) {
@@ -122,6 +127,8 @@ pub fn renderSessionPicker(
                 .label = label,
                 .enabled = true,
             };
+        } else if (!state.move_mode and i == state.totalCount() - 1) {
+            menu_items[menu_count] = .{ .label = try std.fmt.allocPrint(tmp, "{s} New Rex session...", .{icons.new}), .enabled = true };
         } else {
             // "New session" entry
             var new_buf: [64]u8 = undefined;
@@ -160,21 +167,26 @@ pub fn renderSessionPicker(
             "\xe2\x86\x91\xe2\x86\x93 navigate \xe2\x80\xa2 enter select \xe2\x80\xa2 ^R rename \xe2\x80\xa2 ^X delete \xe2\x80\xa2 esc close"
         else
             "\xe2\x86\x91\xe2\x86\x93 navigate \xe2\x80\xa2 enter select \xe2\x80\xa2 ^D detach \xe2\x80\xa2 ^R rename \xe2\x80\xa2 ^X delete \xe2\x80\xa2 esc close",
-        .renaming => "enter commit \xe2\x80\xa2 esc cancel",
+        .choosing_server => unreachable,
+        .connecting => "enter continue • esc back",
+        .renaming => if (state.creating_rex) "enter create • esc back" else "enter commit • esc cancel",
         .confirm_kill => "y to confirm kill \xe2\x80\xa2 any key to cancel",
     };
 
     // Build the filter/rename input or text
     const filter_value: []const u8 = switch (state.mode) {
+        .connecting => state.connection_buf[0..state.connection_len],
         .renaming => state.rename_buf[0..state.rename_len],
         else => state.filter_buf[0..state.filter_len],
     };
     const filter_placeholder: []const u8 = switch (state.mode) {
+        .connecting => "ssh://host/path/to/rex.sock",
         .renaming => "type new name...",
         else => "filter...",
     };
     const filter_label: []const u8 = switch (state.mode) {
-        .renaming => "rename: ",
+        .connecting => "Rex server: ",
+        .renaming => if (state.creating_rex) "Name: " else "rename: ",
         else => blk: {
             // Build "<icon> " label from configured filter icon
             var fl_buf: [32]u8 = undefined;
@@ -188,6 +200,7 @@ pub fn renderSessionPicker(
         },
     };
     const cursor_pos: u16 = switch (state.mode) {
+        .connecting => state.connection_len,
         .renaming => state.rename_len,
         else => state.filter_len,
     };
@@ -214,19 +227,21 @@ pub fn renderSessionPicker(
 
     // Menu (session list), indented to align with the filter input
     const label_cols = ui_cell.utf8Count(filter_label);
-    const menu_inner = Element{ .menu = .{
-        .items = menu_items[0..menu_count],
-        .selected = if (state.selected >= state.scroll_offset)
-            state.selected - state.scroll_offset
-        else
-            0,
-        .scroll_offset = 0, // we pre-sliced the items
-        .visible_count = state.visible_rows,
-        .selected_style = .{
-            .bg = theme.selected_bg,
-            .fg = theme.selected_fg,
+    const menu_inner = Element{
+        .menu = .{
+            .items = menu_items[0..menu_count],
+            .selected = if (state.selected >= state.scroll_offset)
+                state.selected - state.scroll_offset
+            else
+                0,
+            .scroll_offset = 0, // we pre-sliced the items
+            .visible_count = state.visible_rows,
+            .selected_style = .{
+                .bg = theme.selected_bg,
+                .fg = theme.selected_fg,
+            },
         },
-    } };
+    };
     const menu_children = [_]Element{menu_inner};
     const menu = Element{ .box = .{
         .children = &menu_children,
@@ -241,13 +256,14 @@ pub fn renderSessionPicker(
 
     // Main content: vertical box
     const content_children = [_]Element{ filter_row, menu, hint_row };
+    const connection_children = [_]Element{ filter_row, hint_row };
     const content = Element{ .box = .{
-        .children = &content_children,
+        .children = if (form) &connection_children else &content_children,
         .direction = .vertical,
     } };
 
     const config = PanelConfig{
-        .title = if (state.move_mode) "Move tab to session" else "Sessions",
+        .title = if (state.renaming_server != null) "Rename Rex server" else if (state.creating_rex) "New Rex session" else if (state.mode == .connecting) "New Rex session" else if (state.move_mode) "Move tab to session" else "Sessions",
         .width = .{ .percent = 50 },
         .height = .{ .percent = 50 },
         .border = .rounded,
@@ -255,7 +271,11 @@ pub fn renderSessionPicker(
     };
 
     // renderPanel allocates cells with the provided allocator (not tmp arena)
-    return panel_mod.renderPanel(allocator, config, content, grid_cols, grid_rows);
+    const result = try panel_mod.renderPanel(allocator, config, content, grid_cols, grid_rows);
+    for (result.cells) |*cell| {
+        if (cell.char == rex_icon.codepoint) cell.fg = .{ .r = 255, .g = 255, .b = 255 };
+    }
+    return result;
 }
 
 // ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@ pub const top_level =
     \\  split        Manage pane splits (create, close, rotate, zoom)
     \\  focus        Move focus between panes (up, down, left, right)
     \\  session      Manage daemon sessions (list, create, kill, switch, rename)
+    \\  rex          Connect, list, attach, detach or inspect Rex sessions
     \\  send-keys    Send keystrokes to a pane (supports escape sequences)
     \\               Alias: send-text
     \\  get-text     Read visible text from a pane
