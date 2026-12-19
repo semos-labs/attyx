@@ -22,6 +22,12 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libglfw3-dev libfreetype-dev libfontconfig-dev libgl-dev libxrandr-dev
 
+      - name: Test Linux overlay batching
+        if: runner.os == 'Linux'
+        run: |
+          cc -Wall -Wextra -Werror -Isrc/app $(pkg-config --cflags freetype2 fontconfig glfw3) test/linux_overlay_batches.c src/app/linux_overlay.c -o "$RUNNER_TEMP/overlay-test"
+          "$RUNNER_TEMP/overlay-test"
+
       - name: Setup Zig
         uses: mlugg/setup-zig@v2
         with:

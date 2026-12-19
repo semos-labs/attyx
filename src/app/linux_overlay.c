@@ -5,8 +5,54 @@
 
 #include "linux_internal.h"
 
-#define OVERLAY_MAX_BG_VERTS    (2048 * 6)
-#define OVERLAY_MAX_TEXT_VERTS  (2048 * 6)
+// Fixed-size batches bound stack usage independently of the overlay size.
+// The bridge accepts up to ATTYX_OVERLAY_MAX_CELLS cells per layer.
+#define OVERLAY_BATCH_VERTS (2048 * 6)
+
+static void drawOverlayBackground(const Vertex *verts, int count,
+                                  float viewport[2]) {
+    if (count == 0) return;
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(g_solid_prog);
+    glUniform2f(g_vp_loc_solid, viewport[0], viewport[1]);
+    glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * count, verts, GL_DYNAMIC_DRAW);
+    setupVertexAttribs();
+    glDrawArrays(GL_TRIANGLES, 0, count);
+    glDisable(GL_BLEND);
+}
+
+static void drawOverlayText(const Vertex *verts, int count,
+                            float viewport[2]) {
+    if (count == 0) return;
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glUseProgram(g_text_prog);
+    glUniform2f(g_vp_loc_text, viewport[0], viewport[1]);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, g_gc.texture);
+    glUniform1i(g_tex_loc, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * count, verts, GL_DYNAMIC_DRAW);
+    setupVertexAttribs();
+    glDrawArrays(GL_TRIANGLES, 0, count);
+    glDisable(GL_BLEND);
+}
+
+static void overlayForeground(AttyxOverlayCell cell, float *r, float *g, float *b) {
+    *r = cell.fg_r / 255.0f;
+    *g = cell.fg_g / 255.0f;
+    *b = cell.fg_b / 255.0f;
+    if (cell.flags & 0x01) { // bold
+        *r = *r * 1.3f > 1.0f ? 1.0f : *r * 1.3f;
+        *g = *g * 1.3f > 1.0f ? 1.0f : *g * 1.3f;
+        *b = *b * 1.3f > 1.0f ? 1.0f : *b * 1.3f;
+    }
+    if (cell.flags & 0x08) { // dim
+        *r *= 0.6f; *g *= 0.6f; *b *= 0.6f;
+    }
+}
 
 void drawOverlays(float offX, float offY, float gw, float gh,
                   float viewport[2]) {
@@ -14,104 +60,75 @@ void drawOverlays(float offX, float offY, float gw, float gh,
     if (count <= 0) return;
     if (count > ATTYX_OVERLAY_MAX_LAYERS) count = ATTYX_OVERLAY_MAX_LAYERS;
 
-    Vertex bgVerts[OVERLAY_MAX_BG_VERTS];
-    Vertex textVerts[OVERLAY_MAX_TEXT_VERTS];
-    int bi = 0, ti = 0;
+    Vertex bgVerts[OVERLAY_BATCH_VERTS];
+    Vertex textVerts[OVERLAY_BATCH_VERTS];
 
     for (int layer = 0; layer < count; layer++) {
         AttyxOverlayDesc desc = g_overlay_descs[layer];
-        if (!desc.visible) continue;
-        if (desc.cell_count <= 0) continue;
-
-        // Backdrop: flush accumulated verts, then draw full-screen dim rect
-        if (desc.backdrop_alpha > 0) {
-            if (bi > 0) {
-                glEnable(GL_BLEND);
-                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                glUseProgram(g_solid_prog);
-                glUniform2f(g_vp_loc_solid, viewport[0], viewport[1]);
-                glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
-                glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * bi,
-                             bgVerts, GL_DYNAMIC_DRAW);
-                setupVertexAttribs();
-                glDrawArrays(GL_TRIANGLES, 0, bi);
-                glDisable(GL_BLEND);
-                bi = 0;
-            }
-            if (ti > 0) {
-                glEnable(GL_BLEND);
-                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-                glUseProgram(g_text_prog);
-                glUniform2f(g_vp_loc_text, viewport[0], viewport[1]);
-                glActiveTexture(GL_TEXTURE0);
-                glBindTexture(GL_TEXTURE_2D, g_gc.texture);
-                glUniform1i(g_tex_loc, 0);
-                glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * ti,
-                             textVerts, GL_DYNAMIC_DRAW);
-                setupVertexAttribs();
-                glDrawArrays(GL_TRIANGLES, 0, ti);
-                glDisable(GL_BLEND);
-                ti = 0;
-            }
-            // Draw full-screen dim rect
-            float ba = desc.backdrop_alpha / 255.0f;
-            Vertex dimVerts[6];
-            emitRect(dimVerts, 0, 0, 0, viewport[0], viewport[1], 0, 0, 0, ba);
-            glEnable(GL_BLEND);
-            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-            glUseProgram(g_solid_prog);
-            glUniform2f(g_vp_loc_solid, viewport[0], viewport[1]);
-            glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
-            glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * 6,
-                         dimVerts, GL_DYNAMIC_DRAW);
-            setupVertexAttribs();
-            glDrawArrays(GL_TRIANGLES, 0, 6);
-            glDisable(GL_BLEND);
-        }
+        if (!desc.visible || desc.cell_count <= 0) continue;
 
         int w = desc.width;
         int h = desc.height;
+        if (w <= 0 || h <= 0) continue;
         int cellCount = desc.cell_count;
         if (cellCount > w * h) cellCount = w * h;
         if (cellCount > ATTYX_OVERLAY_MAX_CELLS) cellCount = ATTYX_OVERLAY_MAX_CELLS;
 
+        if (desc.backdrop_alpha > 0) {
+            Vertex dimVerts[6];
+            emitRect(dimVerts, 0, 0, 0, viewport[0], viewport[1],
+                     0, 0, 0, desc.backdrop_alpha / 255.0f);
+            drawOverlayBackground(dimVerts, 6, viewport);
+        }
+
+        // Draw all backgrounds before any text for this layer. In particular,
+        // a wide glyph must not be overwritten by the next background batch.
+        int bi = 0;
         for (int ci = 0; ci < cellCount; ci++) {
-            int cellRow = ci / w;
-            int cellCol = ci % w;
-            int gridCol = desc.col + cellCol;
-            int gridRow = desc.row + cellRow;
-
-            float x = offX + gridCol * gw;
-            float y = offY + gridRow * gh;
-
+            float x = offX + (desc.col + ci % w) * gw;
+            float y = offY + (desc.row + ci / w) * gh;
             AttyxOverlayCell cell = g_overlay_cells[layer][ci];
-            float alpha = cell.bg_alpha / 255.0f;
             uint8_t flags = cell.flags;
 
-            // Background quad
-            if (bi + 6 <= OVERLAY_MAX_BG_VERTS) {
-                bi = emitRect(bgVerts, bi, x, y, gw, gh,
-                              cell.bg_r / 255.0f,
-                              cell.bg_g / 255.0f,
-                              cell.bg_b / 255.0f,
-                              alpha);
+            // Reserve enough room for the background and both decorations.
+            if (bi + 18 > OVERLAY_BATCH_VERTS) {
+                drawOverlayBackground(bgVerts, bi, viewport);
+                bi = 0;
             }
+            bi = emitRect(bgVerts, bi, x, y, gw, gh,
+                          cell.bg_r / 255.0f, cell.bg_g / 255.0f,
+                          cell.bg_b / 255.0f, cell.bg_alpha / 255.0f);
 
-            // Resolve fg color with flags: bold brightens, dim darkens
-            float fgR = cell.fg_r / 255.0f;
-            float fgG = cell.fg_g / 255.0f;
-            float fgB = cell.fg_b / 255.0f;
-            if (flags & 0x01) { // bold
-                fgR = fgR * 1.3f > 1.0f ? 1.0f : fgR * 1.3f;
-                fgG = fgG * 1.3f > 1.0f ? 1.0f : fgG * 1.3f;
-                fgB = fgB * 1.3f > 1.0f ? 1.0f : fgB * 1.3f;
+            if (flags & (0x02 | 0x20)) {
+                float fgR, fgG, fgB;
+                overlayForeground(cell, &fgR, &fgG, &fgB);
+                float lineH = gh > 8.0f ? 2.0f : 1.0f;
+                if (flags & 0x02) { // underline
+                    bi = emitRect(bgVerts, bi, x, y + gh - lineH, gw, lineH,
+                                  fgR, fgG, fgB, 1.0f);
+                }
+                if (flags & 0x20) { // strikethrough
+                    bi = emitRect(bgVerts, bi, x, y + gh * 0.5f - lineH * 0.5f,
+                                  gw, lineH, fgR, fgG, fgB, 1.0f);
+                }
             }
-            if (flags & 0x08) { // dim
-                fgR *= 0.6f; fgG *= 0.6f; fgB *= 0.6f;
-            }
+        }
+        drawOverlayBackground(bgVerts, bi, viewport);
+
+        int ti = 0;
+        for (int ci = 0; ci < cellCount; ci++) {
+            float x = offX + (desc.col + ci % w) * gw;
+            float y = offY + (desc.row + ci / w) * gh;
+            AttyxOverlayCell cell = g_overlay_cells[layer][ci];
+            float fgR, fgG, fgB;
+            overlayForeground(cell, &fgR, &fgG, &fgB);
 
             // Text glyph (skip spaces and control chars)
-            if (cell.character > 32 && ti + 6 <= OVERLAY_MAX_TEXT_VERTS) {
+            if (cell.character > 32) {
+                if (ti + 6 > OVERLAY_BATCH_VERTS) {
+                    drawOverlayText(textVerts, ti, viewport);
+                    ti = 0;
+                }
                 uint32_t ch = cell.character;
                 bool hasCombining = (cell.combining[0] != 0);
                 uint32_t key = hasCombining ? combiningKey(ch, cell.combining[0], cell.combining[1]) : ch;
@@ -147,50 +164,8 @@ void drawOverlays(float offX, float offY, float gw, float gh,
                 ti += 6;
             }
 
-            // Underline decoration (1px line at bottom of cell)
-            if ((flags & 0x02) && bi + 6 <= OVERLAY_MAX_BG_VERTS) {
-                float lineH = gh > 8.0f ? 2.0f : 1.0f;
-                bi = emitRect(bgVerts, bi, x, y + gh - lineH, gw, lineH,
-                              fgR, fgG, fgB, 1.0f);
-            }
-
-            // Strikethrough decoration (1px line at middle of cell)
-            if ((flags & 0x20) && bi + 6 <= OVERLAY_MAX_BG_VERTS) {
-                float lineH = gh > 8.0f ? 2.0f : 1.0f;
-                bi = emitRect(bgVerts, bi, x, y + gh * 0.5f - lineH * 0.5f,
-                              gw, lineH, fgR, fgG, fgB, 1.0f);
-            }
         }
-    }
-
-    // Draw background quads
-    if (bi > 0) {
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glUseProgram(g_solid_prog);
-        glUniform2f(g_vp_loc_solid, viewport[0], viewport[1]);
-        glBindBuffer(GL_ARRAY_BUFFER, g_vbo);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * bi,
-                     bgVerts, GL_DYNAMIC_DRAW);
-        setupVertexAttribs();
-        glDrawArrays(GL_TRIANGLES, 0, bi);
-        glDisable(GL_BLEND);
-    }
-
-    // Draw text glyphs
-    if (ti > 0) {
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glUseProgram(g_text_prog);
-        glUniform2f(g_vp_loc_text, viewport[0], viewport[1]);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, g_gc.texture);
-        glUniform1i(g_tex_loc, 0);
-        glBufferData(GL_ARRAY_BUFFER, sizeof(Vertex) * ti,
-                     textVerts, GL_DYNAMIC_DRAW);
-        setupVertexAttribs();
-        glDrawArrays(GL_TRIANGLES, 0, ti);
-        glDisable(GL_BLEND);
+        drawOverlayText(textVerts, ti, viewport);
     }
 }
 
